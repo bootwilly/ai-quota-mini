@@ -1,6 +1,8 @@
+mod history;
 mod model;
 mod providers;
 mod settings;
+mod tray_tooltip;
 
 use futures::future::join_all;
 use model::{ProviderId, ProviderSnapshot, ProviderStatus, Settings};
@@ -28,6 +30,8 @@ pub struct AppState {
     polling: AtomicBool,
     quit_requested: AtomicBool,
     expanded_size: Mutex<Option<WindowSize>>,
+    history: Mutex<Vec<history::HistoryPoint>>,
+    history_load_error: Mutex<Option<String>>,
 }
 
 impl Default for AppState {
@@ -38,6 +42,8 @@ impl Default for AppState {
             polling: AtomicBool::new(false),
             quit_requested: AtomicBool::new(false),
             expanded_size: Mutex::new(None),
+            history: Mutex::new(Vec::new()),
+            history_load_error: Mutex::new(None),
         }
     }
 }
@@ -71,17 +77,27 @@ fn save_settings(
             .set_always_on_top(settings.always_on_top)
             .map_err(|error| format!("設定視窗置頂失敗：{error}"))?;
     }
+    update_tray_tooltip(&app, &state);
     Ok(settings)
 }
 
 #[tauri::command]
-async fn refresh_quotas(state: State<'_, AppState>) -> Result<Vec<ProviderSnapshot>, String> {
+async fn refresh_quotas(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<ProviderSnapshot>, String> {
     if state.polling.swap(true, Ordering::AcqRel) {
         return Err("正在更新配額，請稍候".to_string());
     }
 
     let result = refresh_quotas_inner(&state).await;
+    if let Ok(snapshots) = &result {
+        if let Err(error) = record_history(&app, &state, snapshots) {
+            let _ = app.emit("quota-history-error", error);
+        }
+    }
     state.polling.store(false, Ordering::Release);
+    update_tray_tooltip(&app, &state);
     result
 }
 
@@ -129,6 +145,49 @@ async fn refresh_quotas_inner(state: &AppState) -> Result<Vec<ProviderSnapshot>,
         .iter()
         .filter_map(|provider| snapshots.get(provider).cloned())
         .collect())
+}
+
+fn history_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|path| path.join("quota-history.json"))
+        .map_err(|_| "找不到歷史資料目錄".to_string())
+}
+
+#[tauri::command]
+fn get_quota_history(state: State<'_, AppState>) -> Result<Vec<history::HistoryPoint>, String> {
+    if let Some(error) = state
+        .history_load_error
+        .lock()
+        .map_err(|_| "讀取歷史狀態失敗")?
+        .as_ref()
+    {
+        return Err(error.clone());
+    }
+    state
+        .history
+        .lock()
+        .map(|points| points.clone())
+        .map_err(|_| "讀取歷史失敗".to_string())
+}
+
+fn record_history(
+    app: &AppHandle,
+    state: &AppState,
+    snapshots: &[ProviderSnapshot],
+) -> Result<(), String> {
+    if let Some(error) = state
+        .history_load_error
+        .lock()
+        .map_err(|_| "讀取歷史狀態失敗")?
+        .as_ref()
+    {
+        return Err(error.clone());
+    }
+    let mut points = state.history.lock().map_err(|_| "更新歷史失敗")?;
+    let now = chrono::Utc::now().timestamp();
+    history::append(&mut points, snapshots, now);
+    history::save(&history_path(app)?, &points)
 }
 
 #[tauri::command]
@@ -250,6 +309,18 @@ fn apply_initial_window_settings(app: &AppHandle, settings: &Settings) -> Result
     Ok(())
 }
 
+fn update_tray_tooltip(app: &AppHandle, state: &AppState) {
+    let tooltip = {
+        let (Ok(settings), Ok(snapshots)) = (state.settings.lock(), state.snapshots.lock()) else {
+            return;
+        };
+        tray_tooltip::format_tooltip(&settings, &snapshots)
+    };
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -272,7 +343,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = app.state::<AppState>();
-                    match refresh_quotas(state).await {
+                    match refresh_quotas(app.clone(), state).await {
                         Ok(snapshots) => {
                             let _ = app.emit("quotas-updated", snapshots);
                         }
@@ -296,6 +367,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    update_tray_tooltip(app.handle(), &app.state::<AppState>());
     Ok(())
 }
 
@@ -312,6 +384,20 @@ pub fn run() {
                 Box::new(std::io::Error::other(error)) as Box<dyn std::error::Error>
             })?;
             setup_tray(app)?;
+            match history_path(app.handle()).and_then(|path| history::load(&path)) {
+                Ok(points) => {
+                    *app.state::<AppState>()
+                        .history
+                        .lock()
+                        .map_err(|_| "初始化歷史失敗")? = points
+                }
+                Err(error) => {
+                    *app.state::<AppState>()
+                        .history_load_error
+                        .lock()
+                        .map_err(|_| "初始化歷史失敗")? = Some(error)
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -325,6 +411,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            get_quota_history,
             save_settings,
             refresh_quotas,
             set_compact_mode,

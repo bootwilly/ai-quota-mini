@@ -22,6 +22,29 @@
   --shadow: 0 22px 60px rgba(0, 0, 0, 0.38);
 }
 
+.quota-sparkline { margin-top: 9px; padding: 7px 8px; background: rgba(10, 18, 32, .45); border-radius: 8px; }
+.sparkline-caption { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; }
+.quota-sparkline svg { display: block; width: 100%; margin-top: 4px; }
+.sparkline-data { fill: none; stroke: var(--healthy); stroke-width: 1.8; stroke-linejoin: round; }
+.sparkline-point { fill: var(--healthy); }
+.sparkline-reference { stroke: var(--subtle); stroke-width: .8; stroke-dasharray: 4 3; }
+.sparkline-grid { stroke: var(--line); stroke-width: .8; }
+.quota-sparkline text { fill: var(--muted); font-size: 8px; }
+.quota-sparkline p { margin-top: 3px; color: var(--subtle); font-size: 8px; }
+
+.history-panel h2 { font-size: 13px; margin: 4px 0 10px; }
+.history-ranges { display: flex; gap: 6px; }
+.history-ranges button { padding: 6px 10px; border-radius: 7px; background: var(--surface-raised); color: var(--muted); font-size: 11px; }
+.history-ranges button.active { color: var(--accent); background: var(--accent-soft); }
+.history-note, .history-empty { margin: 10px 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.history-card { margin-top: 9px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+.history-card h3 { color: var(--ink); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.history-latest { margin: 7px 0; color: var(--accent); font-size: 12px; }
+.history-latest span { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; }
+.history-card svg { display: block; width: 100%; overflow: visible; }
+.history-card svg text { fill: var(--muted); font-size: 9px; }
+.history-grid { stroke: var(--line); stroke-width: 1; }
+
 * { box-sizing: border-box; }
 html, body, #app { width: 100%; min-height: 100%; margin: 0; }
 body { min-width: 340px; background: transparent; overflow: hidden; }
