@@ -36,6 +36,17 @@ export interface ProviderSnapshot {
 
 export type SnapshotMap = Partial<Record<ProviderId, ProviderSnapshot>>;
 
+export interface HistoryPoint {
+  provider: ProviderId;
+  groupId: string;
+  groupTitle: string;
+  windowId: string;
+  windowLabel: string;
+  recordedAt: number;
+  remainingPercent: number;
+  resetAt: number | null;
+}
+
 export const PROVIDER_META: Record<ProviderId, { name: string; description: string }> = {
   codex: { name: "Codex", description: "Codex 帳號配額" },
   antigravity: { name: "Antigravity", description: "Gemini 與 Claude / GPT 模型" },

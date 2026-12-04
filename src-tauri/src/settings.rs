@@ -40,7 +40,7 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
 /// Replace the settings file without deleting the previous version first.
 /// Windows uses MoveFileExW with replace/write-through flags so a failed
 /// replacement leaves the existing settings file intact.
-fn replace_file(temporary_path: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_file(temporary_path: &Path, destination: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;

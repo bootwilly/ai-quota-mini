@@ -1,5 +1,8 @@
-import type { DisplayMode, ProviderId, ProviderSnapshot, ProviderStatus, QuotaGroup, QuotaWindow, Settings, SnapshotMap } from "./types";
+import type { ProviderId, ProviderSnapshot, ProviderStatus, QuotaGroup, QuotaWindow, Settings, SnapshotMap } from "./types";
 import { PROVIDER_META } from "./types";
+import { renderHistory } from "./ui/history";
+import { renderSparkline } from "./ui/sparkline";
+import type { HistoryPoint } from "./types";
 import {
   createGaugeModels,
   createGaugeModelsForGroups,
@@ -16,6 +19,9 @@ export interface ViewState {
   settingsDraft: Settings | null;
   settingsWasCollapsed: boolean;
   notice: string | null;
+  history?: HistoryPoint[];
+  historyOpen?: boolean;
+  historyRangeHours?: number;
 }
 
 const STATUS_LABELS: Record<ProviderStatus, string> = {
@@ -42,6 +48,7 @@ export function renderApp(state: ViewState): string {
           </div>
         </div>
         <div class="title-actions" aria-label="視窗操作">
+          <button class="icon-button ${state.historyOpen ? "active" : ""}" data-action="toggle-history" title="用量趨勢" aria-label="用量趨勢">▥</button>
           <button class="icon-button ${state.expanded ? "active" : ""}" data-action="toggle-expand" title="${state.expanded ? "收合" : "展開"}" aria-label="${state.expanded ? "收合" : "展開"}">${state.expanded ? "⌃" : "⌄"}</button>
           <button class="icon-button ${state.settingsOpen ? "active" : ""}" data-action="toggle-settings" title="設定" aria-label="設定">⚙</button>
           <button class="icon-button" data-action="hide" title="最小化到系統匣" aria-label="最小化到系統匣">−</button>
@@ -60,9 +67,11 @@ export function renderApp(state: ViewState): string {
       ${!state.expanded ? renderMiniSummary(state) : ""}
       ${state.notice ? `<div class="notice" role="status">${escapeHtml(state.notice)}</div>` : ""}
       <div class="provider-list">
+        ${state.historyOpen && state.expanded ? renderHistory(state.history ?? [], state.settings, state.historyRangeHours) : `
         ${renderProviderCard("codex", state)}
         ${renderProviderCard("antigravity", state)}
         ${renderProviderCard("claudeCode", state)}
+        `}
       </div>
       <footer class="footer-note">
         <span>每 ${Math.round(state.settings.pollingIntervalSeconds / 60)} 分鐘自動更新</span>
@@ -178,7 +187,7 @@ function renderProviderCard(provider: ProviderId, state: ViewState): string {
   const statusClass = snapshot.stale ? "stale" : snapshot.status;
   const statusLabel = snapshot.stale ? "資料過期" : STATUS_LABELS[snapshot.status];
   const message = snapshot.message ? `<p class="provider-message">${escapeHtml(snapshot.message)}</p>` : "";
-  const groups = snapshot.groups.map((group) => renderGroup(provider, group, state.settings.displayMode)).join("");
+  const groups = snapshot.groups.map((group) => renderGroup(provider, group, state)).join("");
   const noQuota = snapshot.groups.length === 0 ? `<div class="empty-state">${escapeHtml(snapshot.message ?? "目前沒有可顯示的配額")}</div>` : "";
 
   return `
@@ -208,21 +217,21 @@ function renderEmptyCard(provider: ProviderId, name: string, description: string
   `;
 }
 
-function renderGroup(provider: ProviderId, group: QuotaGroup, displayMode: DisplayMode): string {
+function renderGroup(provider: ProviderId, group: QuotaGroup, state: ViewState): string {
   const title = provider === "antigravity" ? antigravityGroupTitle(group.title) : group.title;
-  if (displayMode === "gauge") {
+  if (state.settings.displayMode === "gauge") {
     return renderGaugeModels(provider, group, false, false, title);
   }
   const windows = group.windows.filter((window) => Number.isFinite(window.remainingPercent));
   return `
     <section class="quota-group">
       <h3>${escapeHtml(title)}</h3>
-      ${windows.length > 0 ? windows.map((window) => renderBarWindow(title, window)).join("") : `<div class="empty-state">目前沒有可顯示的配額</div>`}
+      ${windows.length > 0 ? windows.map((window) => renderBarWindow(title, window, renderSparkline(state.history ?? [], provider, group.id, window))).join("") : `<div class="empty-state">目前沒有可顯示的配額</div>`}
     </section>
   `;
 }
 
-function renderBarWindow(title: string, window: QuotaWindow): string {
+function renderBarWindow(title: string, window: QuotaWindow, trend: string): string {
   const value = Math.min(100, Math.max(0, window.remainingPercent));
   return `<div class="quota-row">
     <div class="quota-label"><span>${escapeHtml(window.label)}</span><strong>${formatPercent(value)}</strong></div>
@@ -230,6 +239,7 @@ function renderBarWindow(title: string, window: QuotaWindow): string {
       <span class="progress-fill ${progressTone(value)}" style="width:${value}%"></span>
     </div>
     <div class="reset-label">${resetLabel(window)}</div>
+    ${trend}
   </div>`;
 }
 

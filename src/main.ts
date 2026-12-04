@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { DEFAULT_SETTINGS, normalizeSettings } from "./settings";
 import { compactWindowHeight, renderApp, type ViewState } from "./ui";
-import type { ProviderSnapshot, Settings, SnapshotMap } from "./types";
+import type { HistoryPoint, ProviderSnapshot, Settings, SnapshotMap } from "./types";
 import "./styles.css";
 
 const root = document.querySelector<HTMLDivElement>("#app");
@@ -47,7 +47,18 @@ function bindActions(): void {
 }
 
 async function handleAction(action: string | undefined): Promise<void> {
+  if (action?.startsWith("history-")) {
+    const hours = Number(action.slice(8));
+    if ([24, 168, 720].includes(hours)) { state = { ...state, historyRangeHours: hours }; render(); }
+    return;
+  }
   switch (action) {
+    case "toggle-history":
+      if (!state.expanded) await toggleExpanded();
+      state = { ...state, historyOpen: !state.historyOpen };
+      await loadHistory();
+      render();
+      break;
     case "toggle-expand":
       await toggleExpanded();
       break;
@@ -183,6 +194,7 @@ async function refresh(): Promise<void> {
       ...nextState,
       notice: compactError ? readableError(compactError, "無法調整迷你視窗大小") : null,
     };
+    await loadHistory();
   } catch (error) {
     state = { ...state, refreshing: false };
     showNotice(readableError(error, "更新失敗，請稍後重試"));
@@ -252,11 +264,22 @@ async function registerBackendEvents(): Promise<void> {
       refreshing: false,
     };
     render();
+    void loadHistory().then(render);
     if (!state.expanded) void resizeCompactWindow();
   });
   await listen<string>("quota-refresh-error", (event) => {
     showNotice(readableError(event.payload, "系統匣更新失敗，請稍後重試"));
   });
+  await listen<string>("quota-history-error", (event) => showNotice(readableError(event.payload, "用量歷史保存失敗")));
+}
+
+async function loadHistory(): Promise<void> {
+  try {
+    const history = await invoke<HistoryPoint[]>("get_quota_history");
+    state = { ...state, history };
+  } catch (error) {
+    showNotice(readableError(error, "讀取用量歷史失敗"));
+  }
 }
 
 async function resizeCompactWindow(): Promise<void> {
